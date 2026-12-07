@@ -300,7 +300,7 @@ fn process_link(subject: ConceptId, role: RoleId, target: ConceptId, state: &mut
 }
 
 fn rule_bottom_left(ci: &ConceptInclusion, state: &ReasonerState, todo: &mut Vec<QueueExpression>) {
-    if ci.subclass == state.bottom {
+    if ci.superclass == state.bottom {
         if let Some(roles_to_subjects) = state.links_by_target.get(&ci.subclass) {
             for subjects in roles_to_subjects.values() {
                 for &subject in subjects {
@@ -1150,6 +1150,33 @@ mod test {
         let whelk = assert(&ontology);
 
         assert!(!whelk.is_subclass_of(a, bottom));
+    }
+
+    #[test]
+    fn unsatisfiability_propagates_over_existing_links() {
+        let mut interner = Interner::new();
+        let r = interner.intern_role("http://example.org/r");
+        let a = interner.intern_concept(ConceptData::AtomicConcept("http://example.org/A".to_string()));
+        let b = interner.intern_concept(ConceptData::AtomicConcept("http://example.org/B".to_string()));
+        let r_some_b = interner.intern_concept(ConceptData::ExistentialRestriction { role: r, concept: b });
+        let bottom = interner.bottom();
+
+        let ontology = TranslatedOntology {
+            interner,
+            concept_inclusions: vec![ConceptInclusion { subclass: a, superclass: r_some_b }].into_iter().collect::<HashSet<_>>(),
+            role_inclusions: Default::default(),
+            role_compositions: Default::default(),
+            role_ranges: Default::default(),
+        };
+        let whelk = assert(&ontology);
+        assert!(!whelk.is_subclass_of(a, bottom));
+
+        // Appending forces the link from A to B to exist before B becomes unsatisfiable.
+        let append_axioms = vec![ConceptInclusion { subclass: b, superclass: bottom }].into_iter().collect::<HashSet<_>>();
+        let whelk = assert_append(&append_axioms, &whelk);
+
+        assert!(whelk.is_subclass_of(b, bottom));
+        assert!(whelk.is_subclass_of(a, bottom));
     }
 
     #[test]
