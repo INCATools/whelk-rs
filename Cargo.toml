@@ -3,6 +3,9 @@ name = "whelk"
 version = "0.1.0"
 authors = ["Jim Balhoff <balhoff@renci.org>"]
 edition = "2021"
+description = "Whelk is an OWL EL reasoner"
+license = "MIT"
+repository = "https://github.com/INCATools/whelk-rs"
 
 [dependencies]
 clap = { version = "^4.1", features = ["derive"] }
