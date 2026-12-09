@@ -85,7 +85,7 @@ impl ReasonerState {
 pub fn assert(ontology: &TranslatedOntology) -> ReasonerState {
     let mut interner = ontology.interner.clone();
 
-    // Collect all roles from role inclusions, compositions, ranges, and concept signatures.
+    // Collect all roles from role inclusions, compositions, and ranges.
     let mut all_roles: HashSet<RoleId> = Default::default();
     for ri in &ontology.role_inclusions {
         all_roles.insert(ri.subproperty);
@@ -99,14 +99,6 @@ pub fn assert(ontology: &TranslatedOntology) -> ReasonerState {
     for rr in &ontology.role_ranges {
         all_roles.insert(rr.role);
         for role in interner.all_roles_in_concept(rr.range) {
-            all_roles.insert(role);
-        }
-    }
-    for ci in &ontology.concept_inclusions {
-        for role in interner.all_roles_in_concept(ci.subclass) {
-            all_roles.insert(role);
-        }
-        for role in interner.all_roles_in_concept(ci.superclass) {
             all_roles.insert(role);
         }
     }
@@ -128,6 +120,14 @@ pub fn assert_append(axioms: &HashSet<ConceptInclusion>, state: &ReasonerState) 
 
 fn assert_append_with_concepts(axioms: &HashSet<ConceptInclusion>, state: &ReasonerState, extra_concepts: HashSet<ConceptId>) -> ReasonerState {
     let mut new_state = state.clone();
+
+    // The existential rules need every role to be in the hierarchy. Role axioms are only given to
+    // `assert`, so a role first seen here has no super-role but itself.
+    for concept in axioms.iter().flat_map(|ci| [ci.subclass, ci.superclass]) {
+        for role in new_state.interner.all_roles_in_concept(concept) {
+            new_state.hier.entry(role).or_insert_with(|| std::iter::once(role).collect());
+        }
+    }
 
     let distinct_concepts_from_axioms: HashSet<ConceptId> =
         axioms.iter().flat_map(|ci| new_state.interner.concept_signature(ci.subclass).union(new_state.interner.concept_signature(ci.superclass))).collect();
@@ -1150,6 +1150,34 @@ mod test {
         let whelk = assert(&ontology);
 
         assert!(!whelk.is_subclass_of(a, bottom));
+    }
+
+    #[test]
+    fn incremental_append_handles_roles_first_seen_in_appended_axioms() {
+        let mut interner = Interner::new();
+        let a = interner.intern_concept(ConceptData::AtomicConcept("http://example.org/A".to_string()));
+        let b = interner.intern_concept(ConceptData::AtomicConcept("http://example.org/B".to_string()));
+        let sub_b = interner.intern_concept(ConceptData::AtomicConcept("http://example.org/SubB".to_string()));
+        let c = interner.intern_concept(ConceptData::AtomicConcept("http://example.org/C".to_string()));
+        let ontology = TranslatedOntology {
+            interner,
+            concept_inclusions: vec![ConceptInclusion { subclass: sub_b, superclass: b }].into_iter().collect::<HashSet<_>>(),
+            role_inclusions: Default::default(),
+            role_compositions: Default::default(),
+            role_ranges: Default::default(),
+        };
+        let mut whelk = assert(&ontology);
+
+        let r = whelk.interner.intern_role("http://example.org/r");
+        let r_some_sub_b = whelk.interner.intern_concept(ConceptData::ExistentialRestriction { role: r, concept: sub_b });
+        let r_some_b = whelk.interner.intern_concept(ConceptData::ExistentialRestriction { role: r, concept: b });
+        let link = ConceptInclusion { subclass: a, superclass: r_some_sub_b };
+        let existential = ConceptInclusion { subclass: r_some_b, superclass: c };
+        let append = |axioms: &[ConceptInclusion], state: &ReasonerState| assert_append(&axioms.iter().copied().collect(), state);
+
+        assert!(append(&[link, existential], &whelk).is_subclass_of(a, c), "appended together");
+        assert!(append(&[existential], &append(&[link], &whelk)).is_subclass_of(a, c), "link first");
+        assert!(append(&[link], &append(&[existential], &whelk)).is_subclass_of(a, c), "existential first");
     }
 
     #[test]
